@@ -39,9 +39,17 @@ install the listed dependencies. If a cloud provider fails, generation tries
 the local Ollama model `qwen3:8b`; install Ollama and pull that model if you
 want this fallback. Never commit `.env` or real API keys.
 
-Image generation is optional. It uses Hugging Face FLUX when a
-`HUGGINGFACE_API_KEY` (or `HF_TOKEN`) is available; otherwise it tries the
-Pollinations image endpoint. This feature requires an internet connection.
+Image generation is optional. It uses Gemini Nano Banana 2.1 when
+`GOOGLE_API_KEY` is available, then Hugging Face Stable Diffusion 3 Medium when
+`HUGGINGFACE_API_KEY` (or `HF_TOKEN`) is available, and finally Pollinations.
+This feature requires an internet connection.
+Generated activities can also create a visual step plan: an AI-generated
+scene description for each game step is produced with the configured text LLM
+and rendered locally as a numbered vector illustration. This does not use an
+image-generation API, so image-provider quotas do not prevent step plans from
+being created. The app displays the scenes and offers SVG, PNG, and PDF
+downloads. The separate optional theme illustration still uses the image
+providers described above.
 
 ## Run the application
 

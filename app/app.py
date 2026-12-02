@@ -404,15 +404,20 @@ def _render_visual_section(output: str) -> None:
             try:
                 from src.generation.visuals import generate_activity_visual
 
-                img_bytes, image_prompt = generate_activity_visual(
+                img_bytes, image_prompt, visual_error = generate_activity_visual(
                     theme=theme_value,
                     title=title,
                     story=story,
                 )
             except Exception as exc:  # de visual-sectie mag de app nooit breken
-                img_bytes, image_prompt = None, f"(visual-module fout: {exc})"
+                img_bytes, image_prompt, visual_error = (
+                    None,
+                    f"(visual-module fout: {exc})",
+                    str(exc),
+                )
         st.session_state["visual_bytes"] = img_bytes
         st.session_state["visual_prompt"] = image_prompt
+        st.session_state["visual_error"] = visual_error
 
     image_prompt = st.session_state.get("visual_prompt")
     img_bytes = st.session_state.get("visual_bytes")
@@ -432,10 +437,131 @@ def _render_visual_section(output: str) -> None:
             key="dl_visual",
         )
     elif st.session_state.get("visual_requested"):
+        error = st.session_state.get("visual_error")
         st.info(
-            "Geen afbeelding kunnen genereren (offline of geen image-API bereikbaar). "
+            "Geen afbeelding kunnen genereren. "
+            f"{error or 'Controleer de internetverbinding en image-provider.'} "
             "De gebruikte prompt staat hierboven."
         )
+
+
+def _render_step_plan_section(output: str) -> None:
+    """Generate and display AI illustrations for each game step."""
+    from src.generation.step_plan import (
+        concise_step_description,
+        extract_step_cards,
+        generate_step_scenes,
+        prepare_numbered_step_images,
+        render_step_plan_svg,
+        render_step_plan_pdf,
+        render_step_plan_png,
+        render_step_scene_svg,
+    )
+
+    steps = extract_step_cards(output)
+    if not steps:
+        return
+
+    st.divider()
+    st.markdown("### Visueel stappenplan")
+    st.caption("Modelgestuurde vectorillustraties met een korte uitleg per stap.")
+    title = _extract_title(output) or "Visueel stappenplan"
+    theme = st.session_state.get("theme_input", "").strip() or title
+
+    if st.button("Genereer geïllustreerd stappenplan", key="gen_step_plan"):
+        with st.spinner("Scènes voor alle spelstappen ontwerpen..."):
+            try:
+                scenes, fallback_steps = generate_step_scenes(
+                    theme=theme,
+                    title=title,
+                    steps=[step.text for step in steps],
+                )
+                numbered_images = prepare_numbered_step_images(scenes)
+                st.session_state["step_plan_scenes"] = scenes
+                st.session_state["step_plan_numbered_images"] = numbered_images
+                st.session_state["step_plan_fallbacks"] = fallback_steps
+                st.session_state["step_plan_error"] = None
+            except Exception as exc:
+                st.session_state["step_plan_scenes"] = None
+                st.session_state["step_plan_numbered_images"] = None
+                st.session_state["step_plan_fallbacks"] = []
+                st.session_state["step_plan_error"] = str(exc)
+
+    if st.session_state.get("step_plan_error"):
+        st.error(
+            "Genereren van de AI-illustraties is mislukt: "
+            f"{st.session_state['step_plan_error']}"
+        )
+
+    images = st.session_state.get("step_plan_numbered_images")
+    scenes = st.session_state.get("step_plan_scenes")
+    if images is None or scenes is None:
+        return
+
+    column_count = min(3, len(images))
+    for start in range(0, len(images), column_count):
+        columns = st.columns(column_count)
+        for column, (number, _) in zip(columns, images[start : start + column_count]):
+            with column:
+                with st.container(border=True):
+                    st.components.v1.html(
+                        render_step_scene_svg(scenes[number - 1], number, responsive=True),
+                        height=230,
+                        scrolling=False,
+                    )
+                    description = concise_step_description(steps[number - 1].text)
+                    st.markdown(f"**Stap {number}:** {description}")
+
+    fallback_steps = st.session_state.get("step_plan_fallbacks", [])
+    if fallback_steps:
+        fallback_labels = ", ".join(str(number) for number in fallback_steps)
+        st.info(
+            f"Voor stap(pen) {fallback_labels} is de scène rechtstreeks uit de "
+            "speltekst afgeleid omdat het tekstmodel geen geldige scène beschreef."
+        )
+
+    svg_col, png_col, pdf_col = st.columns(3)
+    try:
+        svg_bytes = render_step_plan_svg(scenes)
+        with svg_col:
+            st.download_button(
+                label="Download als SVG",
+                data=svg_bytes,
+                file_name="youthactivity_stappenplan.svg",
+                mime="image/svg+xml",
+                key="dl_step_plan_svg",
+            )
+    except Exception as exc:
+        with svg_col:
+            st.error(f"SVG-export van het stappenplan is mislukt: {exc}")
+
+    try:
+        png_bytes = render_step_plan_png(images)
+        with png_col:
+            st.download_button(
+                label="Download alle stappen als PNG",
+                data=png_bytes,
+                file_name="youthactivity_stappenplan.png",
+                mime="image/png",
+                key="dl_step_plan_png",
+            )
+    except Exception as exc:
+        with png_col:
+            st.error(f"PNG-export van het stappenplan is mislukt: {exc}")
+
+    try:
+        pdf_bytes = render_step_plan_pdf(images)
+        with pdf_col:
+            st.download_button(
+                label="Download stappen als PDF",
+                data=pdf_bytes,
+                file_name="youthactivity_stappenplan.pdf",
+                mime="application/pdf",
+                key="dl_step_plan_pdf",
+            )
+    except Exception as exc:
+        with pdf_col:
+            st.error(f"PDF-export van het stappenplan is mislukt: {exc}")
 
 
 if st.button("Genereer activiteit", type="primary"):
@@ -470,8 +596,14 @@ if st.button("Genereer activiteit", type="primary"):
         st.session_state["visual_bytes"] = None
         st.session_state["visual_prompt"] = None
         st.session_state["visual_requested"] = False
+        st.session_state["visual_error"] = None
+        st.session_state["step_plan_scenes"] = None
+        st.session_state["step_plan_numbered_images"] = None
+        st.session_state["step_plan_fallbacks"] = []
+        st.session_state["step_plan_error"] = None
 
 # Blijvende weergave van de laatst gegenereerde activiteit + bijhorende thema-visual
 if st.session_state.get("activity_output"):
     _render_activity(st.session_state["activity_output"])
+    _render_step_plan_section(st.session_state["activity_output"])
     _render_visual_section(st.session_state["activity_output"])

@@ -1,7 +1,11 @@
 from __future__ import annotations
 
+import base64
 import os
+import re
+import time
 import urllib.parse
+from collections.abc import Callable
 
 import requests
 from dotenv import load_dotenv
@@ -19,6 +23,10 @@ def _get_hf_token() -> str | None:
         if value:
             return value
     return None
+
+
+def _get_google_api_key() -> str | None:
+    return os.getenv("GOOGLE_API_KEY")
 
 
 def _build_image_prompt(theme: str, title: str, story: str) -> str:
@@ -60,62 +68,151 @@ def _build_image_prompt(theme: str, title: str, story: str) -> str:
     return text
 
 
-def _hf_flux(prompt: str) -> bytes | None:
+def _google_image(prompt: str, reference_image: bytes | None = None) -> bytes:
+    api_key = _get_google_api_key()
+    if not api_key:
+        raise RuntimeError("GOOGLE_API_KEY is not configured.")
+
+    image_input: dict[str, str] = {"type": "text", "text": prompt}
+    inputs: str | list[dict[str, str]] = prompt
+    if reference_image:
+        inputs = [
+            image_input,
+            {
+                "type": "image",
+                "mime_type": "image/png",
+                "data": base64.b64encode(reference_image).decode("ascii"),
+            },
+        ]
+
+    response = requests.post(
+        "https://generativelanguage.googleapis.com/v1beta/interactions",
+        headers={
+            "x-goog-api-key": api_key,
+            "Api-Revision": "2026-05-20",
+        },
+        json={"model": "gemini-nano-banana-2.1", "input": inputs},
+        timeout=_HTTP_TIMEOUT,
+    )
+    if not response.ok:
+        raise requests.HTTPError(
+            f"Gemini image generation HTTP {response.status_code}: "
+            f"{response.text[:300]}",
+            response=response,
+        )
+
+    payload = response.json()
+    output_image = payload.get("output_image")
+    if isinstance(output_image, dict) and isinstance(output_image.get("data"), str):
+        return base64.b64decode(output_image["data"], validate=True)
+
+    pending = [payload]
+    while pending:
+        item = pending.pop()
+        if isinstance(item, dict):
+            image_data = item.get("data")
+            mime_type = item.get("mime_type", item.get("mimeType", ""))
+            if (
+                isinstance(image_data, str)
+                and isinstance(mime_type, str)
+                and mime_type.startswith("image/")
+            ):
+                return base64.b64decode(image_data, validate=True)
+            pending.extend(item.values())
+        elif isinstance(item, list):
+            pending.extend(item)
+
+    raise ValueError("Gemini returned no image data.")
+
+
+def _hf_text_to_image(prompt: str) -> bytes | None:
     token = _get_hf_token()
     if not token:
         return None
-    url = "https://api-inference.huggingface.co/models/black-forest-labs/FLUX.1-schnell"
+    url = (
+        "https://router.huggingface.co/hf-inference/models/"
+        "stabilityai/stable-diffusion-3-medium-diffusers"
+    )
     resp = requests.post(
         url,
         headers={"Authorization": f"Bearer {token}"},
         json={"inputs": prompt},
         timeout=_HTTP_TIMEOUT,
     )
-    if resp.ok and resp.headers.get("content-type", "").startswith("image"):
+    if not resp.ok:
+        raise requests.HTTPError(
+            f"Hugging Face HTTP {resp.status_code}: {resp.text[:300]}",
+            response=resp,
+        )
+    if resp.headers.get("content-type", "").startswith("image"):
         return resp.content
-    return None
+    raise RuntimeError("Hugging Face returned a response that was not an image.")
 
 
 def _pollinations(prompt: str) -> bytes | None:
-    """Gratis, keyless image-endpoint (fallback zonder API-key)."""
+    """Free image endpoint; retry once after its per-IP rate limit expires."""
     encoded = urllib.parse.quote(prompt)
     url = (
         "https://image.pollinations.ai/prompt/"
         f"{encoded}?width=768&height=768&nologo=true&model=flux"
     )
-    resp = requests.get(url, timeout=_HTTP_TIMEOUT)
-    if resp.ok and resp.headers.get("content-type", "").startswith("image"):
-        return resp.content
+    for attempt in range(2):
+        resp = requests.get(url, timeout=_HTTP_TIMEOUT)
+        if resp.ok and resp.headers.get("content-type", "").startswith("image"):
+            return resp.content
+
+        message = ""
+        if resp.status_code == 402 and attempt == 0:
+            try:
+                message = resp.json().get("error", {}).get("message", "")
+            except (AttributeError, TypeError, ValueError):
+                pass
+            retry_match = re.search(r"retry after (\d+)s", message, re.IGNORECASE)
+            if retry_match:
+                delay = int(retry_match.group(1)) + 1
+                print(f"[visuals] Pollinations rate limit; retrying in {delay}s.")
+                time.sleep(delay)
+                continue
+
+        detail = message if resp.status_code == 402 else resp.text[:300]
+        raise requests.HTTPError(
+            f"Pollinations HTTP {resp.status_code}: {detail or resp.text[:300]}",
+            response=resp,
+        )
+
     return None
 
 
-def _try_generate_image(image_prompt: str) -> bytes | None:
-    """Probeer beschikbare image-API's in volgorde van voorkeur; val terug op keyless."""
-    providers: list[tuple[str, object]] = []
+def _try_generate_image(image_prompt: str) -> tuple[bytes | None, str | None]:
+    """Try configured image providers and return any failure details."""
+    providers: list[tuple[str, Callable[[str], bytes | None]]] = []
+    if _get_google_api_key():
+        providers.append(("Gemini Nano Banana 2.1", _google_image))
     if _get_hf_token():
-        providers.append(("huggingface-flux", _hf_flux))
+        providers.append(("Hugging Face SD3 Medium", _hf_text_to_image))
     providers.append(("pollinations", _pollinations))
 
+    errors: list[str] = []
     for name, fn in providers:
         try:
-            image = fn(image_prompt)  # type: ignore[operator]
+            image = fn(image_prompt)
             if image:
                 print(f"[visuals] Afbeelding gegenereerd via {name} ({len(image)} bytes).")
-                return image
-            print(f"[visuals] {name} leverde geen afbeelding.")
+                return image, None
+            errors.append(f"{name} leverde geen afbeelding.")
         except Exception as exc:  # nooit de app laten crashen door de image-call
             print(f"[visuals] {name} mislukt: {exc}")
-    return None
+            errors.append(f"{name}: {exc}")
+    return None, "; ".join(errors)
 
 
 def generate_activity_visual(
     theme: str, title: str, story: str
-) -> tuple[bytes | None, str]:
+) -> tuple[bytes | None, str, str | None]:
     """Genereer een thema-visual (badge/spelkaart).
 
-    Geeft (image_bytes, image_prompt) terug. Bij een offline of falende image-call
-    wordt (None, image_prompt) teruggegeven zodat de app nooit crasht.
+    Returns the generated image, prompt, and any provider error.
     """
     image_prompt = _build_image_prompt(theme, title, story)
-    image_bytes = _try_generate_image(image_prompt)
-    return image_bytes, image_prompt
+    image_bytes, error = _try_generate_image(image_prompt)
+    return image_bytes, image_prompt, error

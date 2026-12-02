@@ -1,0 +1,193 @@
+import base64
+import unittest
+from io import BytesIO
+from unittest.mock import Mock, patch
+
+from PIL import Image
+
+from src.generation.visuals import _google_image, _pollinations
+from src.generation.step_plan import (
+    StepScene,
+    StepCard,
+    concise_step_description,
+    extract_step_cards,
+    generate_step_scenes,
+    prepare_numbered_step_images,
+    render_step_plan_pdf,
+    render_step_plan_png,
+    render_step_plan_svg,
+    render_step_scene_svg,
+)
+
+
+class StepPlanTests(unittest.TestCase):
+    def test_extracts_steps_and_continuations_until_next_heading(self) -> None:
+        output = """**Spelregels in stappen**
+1. **Verdeel de groep** in twee teams [Spel 1].
+   Geef elk team een lint.
+2) Verzamel de voorwerpen.
+
+**Materialen**
+- Linten [Spel 1]
+"""
+
+        steps = extract_step_cards(output)
+
+        self.assertEqual(
+            [step.text for step in steps],
+            [
+                "Verdeel de groep in twee teams [Spel 1]. Geef elk team een lint.",
+                "Verzamel de voorwerpen.",
+            ],
+        )
+
+    def test_returns_no_cards_without_a_step_list(self) -> None:
+        output = "**Spelregels in stappen**\nGeen stappen beschikbaar.\n\n**Materialen**"
+
+        self.assertEqual(extract_step_cards(output), [])
+
+    def test_shortens_step_description_and_removes_citation(self) -> None:
+        self.assertEqual(
+            concise_step_description(
+                "**Verdeel de groep** in twee teams [Spel 1]. Geef elk team een lint."
+            ),
+            "Verdeel de groep in twee teams.",
+        )
+        self.assertLessEqual(
+            len(concise_step_description("Verzamel alle voorwerpen en breng ze daarna terug.", 25)),
+            25,
+        )
+
+    def test_llm_creates_distinct_structured_scenes_for_each_step(self) -> None:
+        response = """[
+          {"action":"searching","object":"map","setting":"forest","participants":2},
+          {"action":"carrying","object":"flag","setting":"field","participants":1}
+        ]"""
+        with patch(
+            "src.generation.step_plan.get_llm",
+            return_value=object(),
+        ), patch(
+            "src.generation.step_plan.invoke_llm",
+            return_value=response,
+        ) as invoke:
+            scenes, fallback_steps = generate_step_scenes(
+                "Spionnen",
+                "Geheime missie",
+                ["Zoek de kaart.", "Draag de vlag naar het veld."],
+            )
+
+        self.assertEqual(
+            scenes,
+            [
+                StepScene("searching", "map", "forest", 2),
+                StepScene("carrying", "flag", "field", 1),
+            ],
+        )
+        self.assertEqual(fallback_steps, [])
+        self.assertIn("Zoek de kaart", invoke.call_args.args[1])
+
+    def test_google_image_decodes_returned_image(self) -> None:
+        image_bytes = b"test-image"
+        response = Mock()
+        response.ok = True
+        response.json.return_value = {
+            "output_image": {
+                "data": base64.b64encode(image_bytes).decode("ascii"),
+                "mime_type": "image/png",
+            }
+        }
+
+        with patch(
+            "src.generation.visuals._get_google_api_key",
+            return_value="test-key",
+        ), patch("src.generation.visuals.requests.post", return_value=response):
+            generated = _google_image("draw a clear action")
+
+        self.assertEqual(generated, image_bytes)
+
+    def test_invalid_scene_response_uses_step_specific_inference(self) -> None:
+        with patch(
+            "src.generation.step_plan.get_llm",
+            return_value=object(),
+        ), patch(
+            "src.generation.step_plan.invoke_llm",
+            return_value="not json",
+        ):
+            scenes, fallback_steps = generate_step_scenes(
+                "Bosspel",
+                "Bosmissie",
+                ["Zoek de kaart in het bos.", "Ren naar de vlag."],
+            )
+
+        self.assertEqual([scene.action for scene in scenes], ["searching", "running"])
+        self.assertEqual(fallback_steps, [1, 2])
+
+    def test_svg_scenes_show_different_objects_and_actions(self) -> None:
+        search_svg = render_step_scene_svg(
+            StepScene("searching", "map", "forest", 2), 1
+        )
+        carry_svg = render_step_scene_svg(
+            StepScene("carrying", "flag", "field", 1), 2
+        )
+        responsive_svg = render_step_scene_svg(
+            StepScene("searching", "map", "forest", 2), 1, responsive=True
+        )
+
+        self.assertIn(">1</text>", search_svg)
+        self.assertIn(">2</text>", carry_svg)
+        self.assertNotEqual(search_svg, carry_svg)
+        self.assertIn("#397A4A", search_svg)
+        self.assertIn('width="100%"', responsive_svg)
+
+    def test_pollinations_retries_after_rate_limit(self) -> None:
+        limited = Mock()
+        limited.ok = False
+        limited.status_code = 402
+        limited.json.return_value = {
+            "error": {"message": "Free limit reached. Retry after 2s."}
+        }
+        image_response = Mock()
+        image_response.ok = True
+        image_response.headers = {"content-type": "image/png"}
+        image_response.content = b"image"
+
+        with patch(
+            "src.generation.visuals.requests.get",
+            side_effect=[limited, image_response],
+        ), patch("src.generation.visuals.time.sleep") as sleep:
+            image = _pollinations("a simple illustration")
+
+        self.assertEqual(image, b"image")
+        sleep.assert_called_once_with(3)
+
+    def test_scenes_generate_numbered_raster_images_for_downloads(self) -> None:
+        scenes = [
+            StepScene("running", "flag", "field", 2),
+            StepScene("searching", "map", "forest", 2),
+        ]
+        numbered = prepare_numbered_step_images(scenes)
+
+        self.assertEqual([number for number, _ in numbered], [1, 2])
+        with Image.open(BytesIO(numbered[0][1])) as image:
+            self.assertEqual(image.size, (560, 560))
+
+    def test_renders_png_and_pdf_downloads(self) -> None:
+        scenes = [
+            StepScene("searching", "map", "forest", 2),
+            StepScene("carrying", "flag", "field", 1),
+        ]
+        images = prepare_numbered_step_images(scenes)
+
+        png = render_step_plan_png(images)
+        pdf = render_step_plan_pdf(images)
+        svg = render_step_plan_svg(scenes)
+
+        with Image.open(BytesIO(png)) as image:
+            self.assertEqual(image.format, "PNG")
+            self.assertEqual(image.size, (1192, 608))
+        self.assertTrue(pdf.startswith(b"%PDF"))
+        self.assertIn(b"<svg", svg)
+
+
+if __name__ == "__main__":
+    unittest.main()
