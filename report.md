@@ -1,74 +1,113 @@
-## Data and RAG Pipeline
+# YouthActivity: Grounded Activity Generation for Youth Leaders
 
-2.1 Problem and Goal The retrieval component must supply the generation pipeline (and Game Rules agent) with usable building blocks—rules, materials, terrain, and safety notes—extracted from real youth-movement games. Rather than finding one exact match, retrieval needs to return a small, relevant set of complete game descriptions that match a user's activity brief (target age, terrain, duration, and theme).
+## 1. Problem and goal
 
-2.2 Data Collection and Cleaning We scraped 2,**442** games from chiro.be into games_raw.json. Each entry includes a title, source **URL**, free-text description, materials, and metadata (duration, age, player count, game type, terrain, and themes). Because the raw data contains noisy placeholders (e.g., *andere*, *null*), inconsistent age strings (e.g., *van 6 tot jaaar*), and missing fields, we built a preprocessing step to strip placeholders, join list fields, and parse ages into integer min_age and max_age bounds for filtering.
+Youth leaders spend time preparing original activities that suit a group's age,
+location and available materials. A general-purpose language model can produce
+creative ideas, but may invent rules, omit practical details or give unsafe
+advice. YouthActivity is a prototype that uses real youth-game descriptions as
+retrieval sources, then generates a structured Dutch activity guide with
+separate roles for game rules, storytelling and safety guidance.
 
-2.3 Chunking Strategy Instead of fixed-size character splitting, we store one document per game so that game mechanics and win conditions remain intact. Each chunk combines the title, a structured metadata header (age, themes, type, terrain, duration, players), and the game description. Placing metadata first ensures critical filtering context remains within the embedding model's token window. Processed chunks are saved to chunks.json as a reproducible checkpoint before indexing.
+The goal is to demonstrate a useful, explainable workflow, not to replace a
+leader's judgment. Generated rules should be checked against their cited
+sources, and a leader must inspect the location and safety advice before using
+an activity.
 
-2.4 Embeddings and Vector Store Chunks are embedded using intfloat/multilingual-e5-base, a local multilingual model supporting Dutch and a **512**-token context window, stored in ChromaDB. Following the E5 specification, documents are prefixed with *passage:* and queries with *query:*. We replaced an earlier model (paraphrase-multilingual-MiniLM-**L12**-v2) because its **128**-token limit truncated game descriptions and metadata.
+## 2. Data and retrieval
 
-2.5 Retrieval Architecture search_games(query, k, min_age, max_age, terrain) supports two configurable modes via USE_HYBRID:
+We collected 2,442 game entries from Chiro's online game archive. The records
+contain a title, description, source URL and available metadata such as age,
+duration, terrain, player count, game type, themes and materials. Preprocessing
+removes placeholder values and parses age ranges into numeric bounds. The raw
+records and processed chunks are retained in the project so the pipeline can
+be inspected and rebuilt.
 
-Semantic Mode: Ranks chunks purely by ChromaDB dense vector similarity.
+Each game is stored as one chunk rather than split into arbitrary text
+windows. This keeps its rules and win condition together; a metadata header
+also makes age and terrain information available to retrieval. We embed the
+chunks locally with `intfloat/multilingual-e5-base` and store them in
+ChromaDB. E5's expected `passage:` and `query:` prefixes are used for documents
+and queries respectively.
 
-Hybrid Mode: Combines dense vector rankings with sparse **BM25** keyword rankings (rank_bm25) using Reciprocal Rank Fusion (RRF, k=60).
+Search combines dense vector ranking with BM25 keyword ranking using
+Reciprocal Rank Fusion (RRF, constant 60). Age and terrain constraints are
+applied after ranking within a candidate pool of up to 300 records. The UI
+allows leaders to select age, terrain and the number of source games.
 
-Age-overlap and terrain filters are applied post-ranking over a candidate pool of **300** games to prevent over-filtering before relevance scoring.
+## 3. Generation architecture
 
-2.6 Retrieval Evaluation and Limitations On the initial benchmark of 19 short queries (each labelled with one target game), dense retrieval slightly outperformed hybrid retrieval:
+The retrieved games are passed to three specialized agents:
 
-| Retrieval Mode | Hit@3 | **MRR** |
-| --- | --- | --- |
-| Semantic (E5-base) | 0.**263** | 0.**237** |
-| Hybrid (Semantic + **BM25** via **RRF**) | 0.**211** | 0.**175** |
-Qualitative inspection showed that **BM25** boosts exact domain terminology (e.g., *aanvallers en verdedigers* improved from rank 64 to 4) but penalizes broader conceptual queries (e.g., *geld verdienen* dropped from rank 4 to 30). Manual review of top-3 results across five realistic briefs confirmed that retrieved games were largely usable, while exposing two dataset bottlenecks: relevant mechanics can be missed if phrased differently (e.g., trade mechanics in *Ongelooflijk, ongelijkheid bestaat nog steeds*), and incomplete entries (e.g., *Simsspel*, which only points to an external appendix) lack playable rules.
+1. **Game Rules Agent** writes the activity structure, team setup, win
+   condition, steps and tangible materials. Source-based statements carry
+   `[Spel N]` references; unavailable details are identified instead of being
+   filled in as facts.
+2. **Storyteller Agent** adds a short theme or narrative while keeping invented
+   framing separate from source-based rules.
+3. **Safety & Age Agent** distinguishes safety information present in sources
+   from practical advice for the selected age and terrain.
 
-The evaluation set now includes multiple human-reviewed relevant games for four queries. The evaluator reports Precision@k, Recall@k and nDCG@k alongside Hit@k and MRR, and audits whether returned games satisfy the age and terrain filters. A run of the expanded set in hybrid mode produced Hit@3 **0.316**, MRR **0.281**, Precision@3 **0.211**, Recall@3 **0.289**, and nDCG@3 **0.289**. Filter compliance was **1.000** for the one returned result from the two filtered queries. These results are not directly comparable to the initial table because the relevance labels have since expanded.
+The Game Rules Agent runs first. The Storyteller and Safety & Age Agents then
+run concurrently, using the same retrieved context and rules draft. Materials
+were initially planned as a fourth agent, but are handled by the Game Rules
+Agent to reduce duplicated work and model calls.
 
-## Grounded Generation, Model Selection & Verification
+The generation layer uses LangChain and can select a provider and model with
+`LLM_PROVIDER` and `LLM_MODEL`. Experiments documented during development found
+that `openai/gpt-oss-20b` via Groq produced useful structured output after
+response extraction and prompts were adjusted. The code also supports a local
+Ollama fallback (`qwen3:8b`). The provider's default model can differ from the
+model used in an experiment, so the actual model and provider used for the
+final demo should be recorded with the results.
 
-3.1 Architecture & Provider Abstraction To transform retrieved games into structured Dutch activity guides without hallucinating rules, we implemented a modular generation layer (get_llm.py and generate.py) using LangChain. Rather than hardcoding a single model, get_llm() abstracts the **LLM** provider via environment variables (LLM_PROVIDER, LLM_MODEL) and wraps inference in invoke_llm(), which includes automatic retries and a local fallback to Ollama (qwen3:8b) if a cloud **API** fails or hits rate limits.
+The Streamlit interface provides scenario presets, filters, agent-labelled
+output and Markdown/PDF downloads. An optional image step uses an LLM to write
+an image prompt and requests a themed illustration from FLUX through Hugging
+Face or the Pollinations endpoint. The image is downloaded separately; it is
+not currently embedded in the activity PDF. The proposed Google Drive/MCP
+export was not implemented.
 
-3.2 Iterative Testing: What Failed and Why During development, we tested multiple local and cloud-hosted models and observed three concrete failure modes:
+## 4. Evaluation
 
-Reasoning Leakage & Truncation (qwen3:8b via Ollama): While qwen3:8b runs offline without rate limits, it frequently emitted lengthy internal English reasoning traces (*We need to write an activity...*) directly into the output stream. Under token limits (num_predict), the model exhausted its budget reasoning in English before generating the Dutch activity, resulting in truncated or unusable outputs.
+Retrieval was evaluated with a manually labelled set of 19 Dutch queries. A
+fresh hybrid run against a temporary copy of the current ChromaDB reported
+Hit@3 **0.316**, MRR **0.281**, Precision@3 **0.211**, Recall@3 **0.289** and
+nDCG@3 **0.289**. Filter compliance was **1.000**: there were no violations
+among the one returned result from two filtered queries, so this check has a
+small sample size. Earlier dense and hybrid scores used different relevance
+labels and should not be compared as if measured on an unchanged benchmark.
 
-**API** Deprecations & Empty Responses (Groq Cloud): Testing several cloud endpoints revealed model availability and formatting pitfalls. llama-3.3-70b-versatile and meta-llama/llama-4-scout-17b-16e-instruct returned **404** model_not_found errors on our **API** tier, while initial runs with reasoning-capable cloud models returned empty content fields when reasoning tokens were separated into additional_kwargs.
+Manual inspection of realistic queries found that retrieved games were often
+usable starting points, but uncovered two limitations: different wording can
+hide relevant mechanics from retrieval, and some source pages do not contain
+enough detail to run the game. The evaluator checks ranking quality and
+age/terrain filter compliance; these metrics do not measure whether a
+generated activity is factually correct or safe.
 
-Rule Distortion & False-Positive Citation Flags: In early single-pass generations, models occasionally altered win conditions (e.g., claiming a team wins by collecting all cards rather than filling a bottle in Regenboogspel). Conversely, overly literal claim verification flagged valid Dutch paraphrases (such as plural/synonym variations) as ungrounded hallucinations.
+The generator includes automatic checks for missing required sections,
+unsupported numbers in cited rules and some duration conflicts. These checks
+are warnings, not proof of correctness. An optional LLM citation-check pass is
+available, but is off by default because it added latency and sometimes
+produced false positives. Exploratory tests across different briefs, ages and
+terrains also exposed occasional contradictions and phrasing errors. A final
+manual review of complete generated guides remains necessary. An AI-assisted
+model-comparison runner now evaluates the same three scenarios with a separate
+judge model using four 0–2 criteria and records explanations and generation
+time. It has not yet been run for the final model comparison; judge scores are
+subjective estimates and require human review.
 
-3.3 Final Model Choice & Latency Optimization We standardized on openai/gpt-oss-20b (via Groq) paired with response sanitization (strip_thinking() and _extract_content()) and calibrated prompting:
+## 5. Limitations and conclusion
 
-Why openai/gpt-oss-20b worked best: Once response extraction handled reasoning metadata properly and explicit Dutch output rules were enforced, openai/gpt-oss-20b consistently produced complete, well-structured Dutch activity sheets—preserving exact game mechanics, materials, and [Spel N] source citations while separating invented thematic framing under *Thema-aanpassing (zelf verzonnen)*.
+YouthActivity demonstrates a working combination of RAG, hybrid retrieval,
+specialized agents and optional diffusion-based image generation. It provides
+source references and separates creative additions from retrieved rules, but
+the system can still miss sources or generate inconsistencies. The safety
+agent cannot inspect every real-world hazard, so its output explicitly
+requires review by a responsible leader.
 
-Reducing Latency from 3–5 Minutes to ~15 Seconds: Our first prototype executed up to 15–18 sequential **LLM** calls per run (per-source rule extraction, main generation, and line-by-line verify_claim() calls), taking 3 to 5 minutes per activity. We eliminated redundant per-source extraction calls (feeding cleaned chunks directly via build_context()) and consolidated citation checking into one batched verification call (check_citations_batch()) with k=2, cutting runtime by roughly 90% while maintaining grounding checks.
-
-
-3.4 Multi-Agent Architecture & Parallel Execution (agents/) To address the limitations of a monolithic prompt in generate.py, we refactored activity generation into modular agent classes under agents/ (game_rules_agent.py, storyteller_agent.py, safety_age_agent.py, and base.py), orchestrated via an ActivityContext dataclass and run_agents_parallel():
-
-Why 3 Agents Instead of 4: Although the initial proposal table listed four agent categories (including a separate materials role), we consolidated materials into GameRulesAgent to keep the number of **LLM** calls low and protect response speed. We added explicit prompt constraints so GameRulesAgent includes only tangible physical equipment—never people, leaders, or taggers (tikkers)—and marks missing specifications under Niet in de bronnen.
-
-Storyteller Agent: Produces a short narrative grounded in the selected source game without altering game mechanics or win conditions, while isolating invented framing under Thema-aanpassing (zelf verzonnen).
-
-Safety & Age Adaptability Agent: Separates literal safety rules found in the source ([Spel N]) from practical terrain and age-group guidance (without [Spel N]), tailored to the requested age range (e.g., 8–10 vs. 11–14 or 14–16 years) and terrain (e.g., forest vs. grass field or indoor room).
-
-Parallel Execution for Low Latency: Rather than running all agents sequentially or adding a draft-and-critic loop that multiplies **LLM** calls, GameRulesAgent runs first to establish the core game structure, and StorytellerAgent and SafetyAgeAgent then run concurrently using a ThreadPoolExecutor (max_workers=2). This preserves clear role separation while keeping total generation time fast (around a few seconds to ~15 seconds depending on **API** responsiveness).
-
-3.5 Multi-Agent Findings, Verification Trade-Offs & Streamlit Demo (app.py) Testing the multi-agent pipeline across multiple briefs, ages, and terrains surfaced several practical engineering trade-offs:
-
-Why Default Citation Verification Was Set to verify=False: Running an extra **LLM** verification pass (check_citations_batch()) added latency and produced noisy false positives—for example, soft hyphens (\u2011) in headings such as Thema‑aanpassing bypassed keyword skip lists using standard hyphens (-), and **LLM** self-checking over-flagged valid game steps. Because role separation and explicit section rules already structure grounded vs. invented content, we set verify=False by default for speed and cleaner demo output while keeping the option toggleable.
-
-Remaining Prompt & Parallelism Caveats: We observed occasional self-contradictions in GameRulesAgent (such as stating a group size or duration with [Spel 1] while also listing missing group size or duration under Niet in de bronnen), minor phrasing slips in invented themes, and lack of cross-visibility between parallel agents (for instance, SafetyAgeAgent does not inspect StorytellerAgent's draft text because they execute simultaneously). A lightweight post-check now reports missing required sections and explicit duration conflicts with cited source metadata. It adds no model call and is only a warning; it cannot establish that all generated rules are correct.
-
-Streamlit Demo Interface (app.py): We built a Streamlit front end on top of generate_activity() with sidebar filters (min_age, max_age, terrein, k, strict_age, verify), quick scenario presets, color-coded visual cards explaining each agent's responsibility, section grouping by agent, and Markdown export.
-
-## 4. Current Status & Remaining Roadmap
-
-Relative to the project proposal, the core text pipeline—hybrid **RAG** retrieval, modular multi-agent generation, and an interactive Streamlit demo—is functional. Remaining work focuses on:
-
-Visual Asset Generation: Adding theme-consistent printable visuals (such as badges or game maps) aligned with the generated activity theme.
-
-Export & **MCP** Integration: Adding formatted document export (e.g., **PDF** and Google Docs / Drive integration via **MCP**).
-
-Evaluation & Final Documentation: Running systematic benchmarks (including **RAGAS**) across scenarios and finalizing the technical report and presentation.
+Before submission, the team should run and record a final end-to-end demo,
+review several generated activities using consistent criteria, and report the
+actual model configuration and observed results. MCP/Google Drive integration
+remains a proposal item rather than a delivered feature; the implemented local
+Markdown and PDF exports cover the prototype's current export workflow.
