@@ -9,7 +9,12 @@
   },
   {
     "query": "gevoel van paniek en angst in een spel",
-    "relevant_urls": ["https://chiro.be/game/41766"]
+    "relevant_urls": [
+      "https://chiro.be/game/41766",
+      "https://chiro.be/game/68582",
+      "https://chiro.be/game/68612",
+      "https://chiro.be/game/109914"
+    ]
   },
   {
     "query": "spel in het donker",
@@ -25,7 +30,12 @@
   },
   {
     "query": "spel waarbij leden geld verdienen en opdrachten kopen",
-    "relevant_urls": ["https://chiro.be/game/41328"]
+    "relevant_urls": [
+      "https://chiro.be/game/41328",
+      "https://chiro.be/game/41023",
+      "https://chiro.be/game/114761",
+      "https://chiro.be/game/114491"
+    ]
   },
   {
     "query": "spel met opdrachtenkaartjes die je trekt",
@@ -41,7 +51,10 @@
   },
   {
     "query": "spel met klakkebuizen en propjes schieten",
-    "relevant_urls": ["https://chiro.be/game/40967"]
+    "relevant_urls": [
+      "https://chiro.be/game/40967",
+      "https://chiro.be/game/41127"
+    ]
   },
   {
     "query": "estafette waarbij groepen achter elkaar lopen",
@@ -71,7 +84,10 @@
   },
   {
     "query": "spel over liefde",
-    "relevant_urls": ["https://chiro.be/game/41822"]
+    "relevant_urls": [
+      "https://chiro.be/game/41822",
+      "https://chiro.be/game/68506"
+    ]
   },
   {
     "query": "spel over gevoelens",

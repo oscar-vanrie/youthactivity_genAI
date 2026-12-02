@@ -19,9 +19,10 @@ Veiligheidspunten uit de bron: neem ALLEEN zinnen op die expliciet over veilighe
 Strikte regels:
 1. Maak een duidelijk onderscheid tussen:
    - **Veiligheidspunten uit de bron**: alleen zaken die letterlijk/direct in de bron staan, eindigend op [Spel N].
-   - **Leeftijds- en terreininschatting (praktisch advies)**: eigen praktische beoordeling voor de opgegeven leeftijdsgroep en het terrein (bijv. zichtbaarheid, wortels/kuilen, spelduur, groepsgrootte, speluitleg). Gebruik hier GEEN [Spel N].
+   - **Leeftijds- en terreininschatting (praktisch advies)**: een voorstel op basis van de opgegeven leeftijdsgroep en het terrein (bijv. zichtbaarheid, wortels/kuilen, spelduur, groepsgrootte, speluitleg). Dit is geen formele veiligheidsbeoordeling. Gebruik hier GEEN [Spel N].
 2. Geef concrete aanpassingen als de spelregels of het terrein dat vragen (zonder de kernregels van het spel te breken).
-3. Schrijf concreet en praktisch in het Nederlands, zonder denkplannen."""
+3. Herinner de begeleider eraan om zelf terrein, materiaal en groepsgrootte te controleren.
+4. Schrijf concreet en praktisch in het Nederlands, zonder denkplannen."""
 
     def __init__(self, llm: BaseChatModel) -> None:
         """Bewaar het LLM voor de aanroepen."""

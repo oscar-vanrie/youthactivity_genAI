@@ -16,13 +16,15 @@ Hybrid Mode: Combines dense vector rankings with sparse **BM25** keyword ranking
 
 Age-overlap and terrain filters are applied post-ranking over a candidate pool of **300** games to prevent over-filtering before relevance scoring.
 
-2.6 Retrieval Evaluation and Limitations On an initial benchmark of 19 short queries (each labelled with one target game), dense retrieval slightly outperformed hybrid retrieval:
+2.6 Retrieval Evaluation and Limitations On the initial benchmark of 19 short queries (each labelled with one target game), dense retrieval slightly outperformed hybrid retrieval:
 
 | Retrieval Mode | Hit@3 | **MRR** |
 | --- | --- | --- |
 | Semantic (E5-base) | 0.**263** | 0.**237** |
 | Hybrid (Semantic + **BM25** via **RRF**) | 0.**211** | 0.**175** |
 Qualitative inspection showed that **BM25** boosts exact domain terminology (e.g., *aanvallers en verdedigers* improved from rank 64 to 4) but penalizes broader conceptual queries (e.g., *geld verdienen* dropped from rank 4 to 30). Manual review of top-3 results across five realistic briefs confirmed that retrieved games were largely usable, while exposing two dataset bottlenecks: relevant mechanics can be missed if phrased differently (e.g., trade mechanics in *Ongelooflijk, ongelijkheid bestaat nog steeds*), and incomplete entries (e.g., *Simsspel*, which only points to an external appendix) lack playable rules.
+
+The evaluation set now includes multiple human-reviewed relevant games for four queries. The evaluator reports Precision@k, Recall@k and nDCG@k alongside Hit@k and MRR, and audits whether returned games satisfy the age and terrain filters. A run of the expanded set in hybrid mode produced Hit@3 **0.316**, MRR **0.281**, Precision@3 **0.211**, Recall@3 **0.289**, and nDCG@3 **0.289**. Filter compliance was **1.000** for the one returned result from the two filtered queries. These results are not directly comparable to the initial table because the relevance labels have since expanded.
 
 ## Grounded Generation, Model Selection & Verification
 
@@ -57,7 +59,7 @@ Parallel Execution for Low Latency: Rather than running all agents sequentially 
 
 Why Default Citation Verification Was Set to verify=False: Running an extra **LLM** verification pass (check_citations_batch()) added latency and produced noisy false positives—for example, soft hyphens (\u2011) in headings such as Thema‑aanpassing bypassed keyword skip lists using standard hyphens (-), and **LLM** self-checking over-flagged valid game steps. Because role separation and explicit section rules already structure grounded vs. invented content, we set verify=False by default for speed and cleaner demo output while keeping the option toggleable.
 
-Remaining Prompt & Parallelism Caveats: We observed occasional self-contradictions in GameRulesAgent (such as stating a group size or duration with [Spel 1] while also listing missing group size or duration under Niet in de bronnen), minor phrasing slips in invented themes, and lack of cross-visibility between parallel agents (for instance, SafetyAgeAgent does not inspect StorytellerAgent's draft text because they execute simultaneously). These trade-offs directly inform our next iteration: either tightening prompt constraints further or adding a lightweight post-check where needed without hurting latency.
+Remaining Prompt & Parallelism Caveats: We observed occasional self-contradictions in GameRulesAgent (such as stating a group size or duration with [Spel 1] while also listing missing group size or duration under Niet in de bronnen), minor phrasing slips in invented themes, and lack of cross-visibility between parallel agents (for instance, SafetyAgeAgent does not inspect StorytellerAgent's draft text because they execute simultaneously). A lightweight post-check now reports missing required sections and explicit duration conflicts with cited source metadata. It adds no model call and is only a warning; it cannot establish that all generated rules are correct.
 
 Streamlit Demo Interface (app.py): We built a Streamlit front end on top of generate_activity() with sidebar filters (min_age, max_age, terrein, k, strict_age, verify), quick scenario presets, color-coded visual cards explaining each agent's responsibility, section grouping by agent, and Markdown export.
 

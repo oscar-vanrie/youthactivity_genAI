@@ -114,7 +114,11 @@ def _split_by_agent(output: str) -> dict[str, list[str]]:
         clean_heading = re.sub(r"[\u2010-\u2015\u2212]", "-", clean_heading)
         if clean_heading.startswith("verhaal") or "thema-aanpassing" in clean_heading:
             current = "story"
-        elif "veiligheidspunten" in clean_heading or "leeftijds- en terreininschatting" in clean_heading:
+        elif (
+            "veiligheidspunten" in clean_heading
+            or "leeftijds- en terreininschatting" in clean_heading
+            or "veiligheidsvoorstel" in clean_heading
+        ):
             current = "safety"
         elif clean_heading.startswith("bronnen") or clean_heading.startswith("controle"):
             current = "meta"

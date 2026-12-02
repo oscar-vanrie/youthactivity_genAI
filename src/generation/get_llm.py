@@ -40,7 +40,7 @@ def get_llm(temperature: float = 0.2) -> BaseChatModel:
     if provider == "gemini":
         from langchain_google_genai import ChatGoogleGenerativeAI
         return ChatGoogleGenerativeAI(
-            model=model or "gemini-2.5-flash",
+            model=model or "gemini-3.5-flash-lite",
             temperature=temperature,
         )
 
