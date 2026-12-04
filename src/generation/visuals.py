@@ -29,6 +29,44 @@ def _get_google_api_key() -> str | None:
     return os.getenv("GOOGLE_API_KEY")
 
 
+def is_cloudflare_flux_configured() -> bool:
+    return bool(
+        os.getenv("CLOUDFLARE_ACCOUNT_ID") or os.getenv("CLOUDFLARE_API_TOKEN")
+    )
+
+
+def generate_cloudflare_flux_image(prompt: str) -> bytes:
+    account_id = os.getenv("CLOUDFLARE_ACCOUNT_ID")
+    api_token = os.getenv("CLOUDFLARE_API_TOKEN")
+    if not account_id or not api_token:
+        raise RuntimeError(
+            "Set both CLOUDFLARE_ACCOUNT_ID and CLOUDFLARE_API_TOKEN to use Flux."
+        )
+
+    response = requests.post(
+        "https://api.cloudflare.com/client/v4/accounts/"
+        f"{account_id}/ai/run/@cf/black-forest-labs/flux-1-schnell",
+        headers={"Authorization": f"Bearer {api_token}"},
+        json={"prompt": prompt, "steps": 4},
+        timeout=_HTTP_TIMEOUT,
+    )
+    if not response.ok:
+        raise requests.HTTPError(
+            f"Cloudflare Workers AI HTTP {response.status_code}: "
+            f"{response.text[:300]}",
+            response=response,
+        )
+
+    payload = response.json()
+    if not isinstance(payload, dict):
+        raise ValueError("Cloudflare Workers AI returned an invalid response.")
+    result = payload.get("result")
+    image = result.get("image") if isinstance(result, dict) else None
+    if not isinstance(image, str):
+        raise ValueError("Cloudflare Workers AI returned no image data.")
+    return base64.b64decode(image, validate=True)
+
+
 def _build_image_prompt(theme: str, title: str, story: str) -> str:
     """Laat een LLM een korte, duidelijke Engelse image-prompt schrijven."""
     llm = get_llm(temperature=0.3)

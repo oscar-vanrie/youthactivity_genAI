@@ -5,7 +5,11 @@ from unittest.mock import Mock, patch
 
 from PIL import Image
 
-from src.generation.visuals import _google_image, _pollinations
+from src.generation.visuals import (
+    _google_image,
+    _pollinations,
+    generate_cloudflare_flux_image,
+)
 from src.generation.step_plan import (
     StepScene,
     StepCard,
@@ -17,6 +21,7 @@ from src.generation.step_plan import (
     render_step_plan_png,
     render_step_plan_svg,
     render_step_scene_svg,
+    render_simple_step_illustration,
 )
 
 
@@ -105,6 +110,59 @@ class StepPlanTests(unittest.TestCase):
 
         self.assertEqual(generated, image_bytes)
 
+    def test_cloudflare_flux_decodes_returned_image(self) -> None:
+        image_bytes = b"flux-image"
+        response = Mock()
+        response.ok = True
+        response.json.return_value = {
+            "success": True,
+            "result": {"image": base64.b64encode(image_bytes).decode("ascii")},
+        }
+
+        with patch.dict(
+            "os.environ",
+            {
+                "CLOUDFLARE_ACCOUNT_ID": "test-account",
+                "CLOUDFLARE_API_TOKEN": "test-token",
+            },
+        ), patch(
+            "src.generation.visuals.requests.post", return_value=response
+        ) as post:
+            generated = generate_cloudflare_flux_image("draw a clear action")
+
+        self.assertEqual(generated, image_bytes)
+        self.assertIn(
+            "/accounts/test-account/ai/run/@cf/black-forest-labs/flux-1-schnell",
+            post.call_args.args[0],
+        )
+        self.assertEqual(
+            post.call_args.kwargs["headers"]["Authorization"], "Bearer test-token"
+        )
+        self.assertEqual(post.call_args.kwargs["json"]["steps"], 4)
+
+    def test_flux_step_images_include_activity_context_and_step_numbers(self) -> None:
+        scenes = [StepScene("searching", "map", "forest", 2)]
+        image_bytes = render_simple_step_illustration("zoek kaart", "forest")
+        with patch(
+            "src.generation.step_plan.is_cloudflare_flux_configured",
+            return_value=True,
+        ), patch(
+            "src.generation.step_plan.generate_cloudflare_flux_image",
+            return_value=image_bytes,
+        ) as generate_image:
+            numbered = prepare_numbered_step_images(scenes)
+
+        self.assertEqual([number for number, _ in numbered], [1])
+        prompt = generate_image.call_args.args[0]
+        self.assertIn("no visible text of any kind", prompt)
+        self.assertIn("Action: searching. Object: map. Setting: forest.", prompt)
+        self.assertIn("never copy these words into the image", prompt)
+        self.assertIn("FINAL CHECK", prompt)
+        self.assertNotIn("Geheime kaart", prompt)
+        self.assertNotIn("Zoek de kaart in het bos", prompt)
+        with Image.open(BytesIO(numbered[0][1])) as image:
+            self.assertEqual(image.size, (560, 560))
+
     def test_invalid_scene_response_uses_step_specific_inference(self) -> None:
         with patch(
             "src.generation.step_plan.get_llm",
@@ -165,7 +223,11 @@ class StepPlanTests(unittest.TestCase):
             StepScene("running", "flag", "field", 2),
             StepScene("searching", "map", "forest", 2),
         ]
-        numbered = prepare_numbered_step_images(scenes)
+        with patch(
+            "src.generation.step_plan.is_cloudflare_flux_configured",
+            return_value=False,
+        ):
+            numbered = prepare_numbered_step_images(scenes)
 
         self.assertEqual([number for number, _ in numbered], [1, 2])
         with Image.open(BytesIO(numbered[0][1])) as image:
@@ -176,7 +238,11 @@ class StepPlanTests(unittest.TestCase):
             StepScene("searching", "map", "forest", 2),
             StepScene("carrying", "flag", "field", 1),
         ]
-        images = prepare_numbered_step_images(scenes)
+        with patch(
+            "src.generation.step_plan.is_cloudflare_flux_configured",
+            return_value=False,
+        ):
+            images = prepare_numbered_step_images(scenes)
 
         png = render_step_plan_png(images)
         pdf = render_step_plan_pdf(images)

@@ -9,6 +9,10 @@ from fpdf import FPDF
 from PIL import Image, ImageDraw, ImageFont, ImageOps
 
 from src.generation.get_llm import get_llm, invoke_llm
+from src.generation.visuals import (
+    generate_cloudflare_flux_image,
+    is_cloudflare_flux_configured,
+)
 
 
 @dataclass(frozen=True)
@@ -573,10 +577,29 @@ def render_numbered_step_image(image_bytes: bytes, number: int) -> bytes:
 def prepare_numbered_step_images(
     scenes: list[StepScene],
 ) -> list[tuple[int, bytes]]:
-    return [
-        (index, render_step_scene_png(scene, index))
-        for index, scene in enumerate(scenes, start=1)
-    ]
+    numbered_images = []
+    use_flux = is_cloudflare_flux_configured()
+
+    for index, scene in enumerate(scenes, start=1):
+        if use_flux:
+            prompt = (
+                "Create a square, polished 2D storybook illustration of a friendly "
+                "group activity. This must be an illustration, not a document, poster, "
+                "sign, or instruction card. STRICT RULE: include absolutely no visible "
+                "text of any kind: no words, pseudo-text, letters, digits, symbols, "
+                "labels, captions, speech bubbles, logos, or watermark. Keep all "
+                "surfaces blank. Treat the following details only as visual concepts; "
+                "never copy these words into the image. "
+                f"Action: {scene.action}. Object: {scene.object}. "
+                f"Setting: {scene.setting}. Participants: {scene.participants} people. "
+                "FINAL CHECK: the finished image contains no writing or text-like marks."
+            )
+            image = generate_cloudflare_flux_image(prompt)
+            numbered_images.append((index, render_numbered_step_image(image, index)))
+        else:
+            numbered_images.append((index, render_step_scene_png(scene, index)))
+
+    return numbered_images
 
 
 def render_step_plan_png(numbered_images: list[tuple[int, bytes]]) -> bytes:

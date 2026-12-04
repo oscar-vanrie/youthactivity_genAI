@@ -43,13 +43,22 @@ Image generation is optional. It uses Gemini Nano Banana 2.1 when
 `GOOGLE_API_KEY` is available, then Hugging Face Stable Diffusion 3 Medium when
 `HUGGINGFACE_API_KEY` (or `HF_TOKEN`) is available, and finally Pollinations.
 This feature requires an internet connection.
-Generated activities can also create a visual step plan: an AI-generated
-scene description for each game step is produced with the configured text LLM
-and rendered locally as a numbered vector illustration. This does not use an
-image-generation API, so image-provider quotas do not prevent step plans from
-being created. The app displays the scenes and offers SVG, PNG, and PDF
-downloads. The separate optional theme illustration still uses the image
-providers described above.
+Generated activities can also create a visual step plan. By default, the
+configured text LLM describes each scene and the app renders it as a numbered
+vector illustration locally. To try Flux.1 schnell for richer step
+illustrations, add both Cloudflare Workers AI values to `.env`:
+
+```dotenv
+CLOUDFLARE_ACCOUNT_ID=your-cloudflare-account-id
+CLOUDFLARE_API_TOKEN=your-cloudflare-api-token
+```
+
+When either value is present, the app uses Flux for each step illustration;
+both values are required. The account token needs permission to use Workers AI.
+If neither value is set, local vector illustrations remain available. PNG and
+PDF downloads use the displayed illustrations; SVG remains the vector version.
+The separate optional theme illustration still uses the image providers
+described above.
 
 ## Run the application
 

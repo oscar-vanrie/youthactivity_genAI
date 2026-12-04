@@ -448,14 +448,12 @@ def _render_visual_section(output: str) -> None:
 def _render_step_plan_section(output: str) -> None:
     """Generate and display AI illustrations for each game step."""
     from src.generation.step_plan import (
-        concise_step_description,
         extract_step_cards,
         generate_step_scenes,
         prepare_numbered_step_images,
         render_step_plan_svg,
         render_step_plan_pdf,
         render_step_plan_png,
-        render_step_scene_svg,
     )
 
     steps = extract_step_cards(output)
@@ -464,7 +462,11 @@ def _render_step_plan_section(output: str) -> None:
 
     st.divider()
     st.markdown("### Visueel stappenplan")
-    st.caption("Modelgestuurde vectorillustraties met een korte uitleg per stap.")
+    st.caption(
+        "Met CLOUDFLARE_ACCOUNT_ID en CLOUDFLARE_API_TOKEN worden de "
+        "stapillustraties gegenereerd met Flux.1 schnell; anders worden ze lokaal "
+        "als vectorillustraties getekend."
+    )
     title = _extract_title(output) or "Visueel stappenplan"
     theme = st.session_state.get("theme_input", "").strip() or title
 
@@ -501,16 +503,15 @@ def _render_step_plan_section(output: str) -> None:
     column_count = min(3, len(images))
     for start in range(0, len(images), column_count):
         columns = st.columns(column_count)
-        for column, (number, _) in zip(columns, images[start : start + column_count]):
+        for column, (number, image_bytes) in zip(
+            columns, images[start : start + column_count]
+        ):
             with column:
                 with st.container(border=True):
-                    st.components.v1.html(
-                        render_step_scene_svg(scenes[number - 1], number, responsive=True),
-                        height=230,
-                        scrolling=False,
+                    st.image(image_bytes, use_container_width=True)
+                    st.markdown(
+                        f"**Stap {number}:**\n\n{steps[number - 1].text}"
                     )
-                    description = concise_step_description(steps[number - 1].text)
-                    st.markdown(f"**Stap {number}:** {description}")
 
     fallback_steps = st.session_state.get("step_plan_fallbacks", [])
     if fallback_steps:
@@ -525,7 +526,7 @@ def _render_step_plan_section(output: str) -> None:
         svg_bytes = render_step_plan_svg(scenes)
         with svg_col:
             st.download_button(
-                label="Download als SVG",
+                label="Download vectorstappenplan als SVG",
                 data=svg_bytes,
                 file_name="youthactivity_stappenplan.svg",
                 mime="image/svg+xml",
