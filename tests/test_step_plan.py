@@ -8,7 +8,9 @@ from PIL import Image
 from src.generation.visuals import (
     _google_image,
     _pollinations,
+    _try_generate_image,
     generate_cloudflare_flux_image,
+    is_cloudflare_flux_configured,
 )
 from src.generation.step_plan import (
     StepScene,
@@ -139,6 +141,42 @@ class StepPlanTests(unittest.TestCase):
             post.call_args.kwargs["headers"]["Authorization"], "Bearer test-token"
         )
         self.assertEqual(post.call_args.kwargs["json"]["steps"], 4)
+
+    def test_cloudflare_flux_is_used_for_theme_visual_when_configured(self) -> None:
+        image_bytes = b"theme-image"
+        with patch(
+            "src.generation.visuals.is_cloudflare_flux_configured",
+            return_value=True,
+        ), patch(
+            "src.generation.visuals.generate_cloudflare_flux_image",
+            return_value=image_bytes,
+        ) as generate_image, patch(
+            "src.generation.visuals._get_google_api_key",
+            return_value=None,
+        ), patch(
+            "src.generation.visuals._get_hf_token",
+            return_value=None,
+        ):
+            generated, error = _try_generate_image("a colorful theme badge")
+
+        self.assertEqual(generated, image_bytes)
+        self.assertIsNone(error)
+        generate_image.assert_called_once_with("a colorful theme badge")
+
+    def test_cloudflare_flux_requires_both_credentials(self) -> None:
+        with patch.dict(
+            "os.environ",
+            {"CLOUDFLARE_ACCOUNT_ID": "test-account"},
+            clear=True,
+        ):
+            self.assertFalse(is_cloudflare_flux_configured())
+
+        with patch.dict(
+            "os.environ",
+            {"CLOUDFLARE_API_TOKEN": "test-token"},
+            clear=True,
+        ):
+            self.assertFalse(is_cloudflare_flux_configured())
 
     def test_flux_step_images_include_activity_context_and_step_numbers(self) -> None:
         scenes = [StepScene("searching", "map", "forest", 2)]

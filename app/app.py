@@ -251,67 +251,127 @@ def _apply_preset(name: str) -> None:
     st.session_state.theme_input = p["theme"]
 
 
-st.title("🕵️ YouthActivity — Multi-Agent Spelgenerator")
-st.caption("RAG + gespecialiseerde agents voor jeugdbewegingsactiviteiten (Chiro-bronnen)")
+configured_provider = os.getenv("LLM_PROVIDER", "groq").lower()
+provider_label = {
+    "groq": "Groq",
+    "gemini": "Google Gemini",
+    "openrouter": "OpenRouter",
+    "ollama": "Ollama (lokaal)",
+}.get(configured_provider, "Ollama (lokaal)")
 
-# Overzichtsbalk van de 3 agents in kleur
-st.markdown("### Hoe werken de agents samen?")
-c1, c2, c3 = st.columns(3)
-with c1:
-    _agent_card_header(AGENT_STYLES["rules"])
-with c2:
-    _agent_card_header(AGENT_STYLES["story"])
-with c3:
-    _agent_card_header(AGENT_STYLES["safety"])
+st.title("🎲 YouthActivity")
+st.caption("Maak een speelklare jeugdactiviteit op basis van Chiro-bronnen en AI.")
+st.caption(
+    f"LLM-provider ingesteld: **{provider_label}** · "
+    "Bij een fout kan lokale Ollama als fallback worden gebruikt."
+)
 
-st.divider()
+with st.expander("Hoe werkt de generator?"):
+    st.caption(
+        "De generator haalt eerst relevante spellen uit de databank en gebruikt "
+        "daarna drie gespecialiseerde AI-agents."
+    )
+    c1, c2, c3 = st.columns(3)
+    with c1:
+        _agent_card_header(AGENT_STYLES["rules"])
+    with c2:
+        _agent_card_header(AGENT_STYLES["story"])
+    with c3:
+        _agent_card_header(AGENT_STYLES["safety"])
 
-# Sneltest-presets bovenaan
-st.markdown("**Snelle test-scenario's:**")
-preset_cols = st.columns(len(PRESETS))
-for idx, preset_name in enumerate(PRESETS):
-    with preset_cols[idx]:
-        if st.button(preset_name, use_container_width=True):
-            _apply_preset(preset_name)
-            st.rerun()
+with st.container(border=True):
+    st.markdown("#### Start met een voorbeeld")
+    preset_names = ["Kies een voorbeeldscenario"] + list(PRESETS)
+    preset_col, button_col = st.columns([4, 1])
+    with preset_col:
+        preset_selection = st.selectbox(
+            "Voorbeeldscenario",
+            options=preset_names,
+            label_visibility="collapsed",
+            help="Laad een ingevuld voorbeeld. Je kan alle waarden daarna nog aanpassen.",
+            key="preset_selection",
+        )
+    with button_col:
+        if st.button("Laad voorbeeld", use_container_width=True):
+            if preset_selection == preset_names[0]:
+                st.warning("Kies eerst een voorbeeldscenario.")
+            else:
+                _apply_preset(preset_selection)
+                st.rerun()
 
-# Zijbalk met totaal andere standaardinstellingen
+# Instellingen die bepalen welke bronactiviteiten worden opgehaald.
 with st.sidebar:
-    st.header("Filters & instellingen")
+    st.header("Doelgroep & bronnen")
+    st.caption("Stel in voor wie en waar de activiteit bedoeld is.")
 
-    use_age = st.checkbox("Leeftijdsfilter gebruiken", key="use_age")
+    use_age = st.checkbox(
+        "Filter op leeftijd",
+        key="use_age",
+        help="Beperk de gevonden bronspellen tot een leeftijdscategorie.",
+    )
     if use_age:
         min_age, max_age = st.slider(
-            "Leeftijdscategorie (jaar)",
+            "Leeftijdsbereik (jaar)",
             min_value=6,
             max_value=18,
             key="age",
+            help="Kies de minimum- en maximumleeftijd van de deelnemers.",
         )
     else:
         min_age, max_age = None, None
 
     terrein_optie = st.selectbox(
-        "Terrein",
+        "Speellocatie",
         options=["grasplein / open terrein", "bos", "binnen / lokaal", "alle terreinen"],
         key="terrein_optie",
+        help="Zoek activiteiten die geschikt zijn voor deze locatie.",
     )
     terrein = None if terrein_optie == "alle terreinen" else terrein_optie.split(" / ")[0]
 
-    k = st.slider("Aantal bronspellen (k)", min_value=1, max_value=4, key="k")
-    strict_age = st.checkbox("Strikte leeftijdsgrens (strict_age)", key="strict_age")
-    verify = st.checkbox("Bronverwijzingen nakijken (verify)", key="verify")
+    k = st.slider(
+        "Aantal bronspellen",
+        min_value=1,
+        max_value=4,
+        key="k",
+        help=(
+            "Het maximumaantal bestaande spellen dat als bron/context wordt "
+            "opgehaald; dit is niet het aantal activiteiten dat je krijgt."
+        ),
+    )
+    strict_age = st.checkbox(
+        "Strikte leeftijdsmatch",
+        key="strict_age",
+        disabled=not use_age,
+        help=(
+            "Alleen spellen waarvan de volledige leeftijdscategorie binnen jouw "
+            "keuze valt. Zet uit om ook gedeeltelijke overlap toe te laten."
+        ),
+    )
+    verify = st.checkbox(
+        "Extra broncontrole",
+        key="verify",
+        help=(
+            "Laat een extra AI-controle nagaan of bronverwijzingen onderbouwd zijn. "
+            "Dit kan de generatie vertragen en extra modelgebruik vragen."
+        ),
+    )
 
-brief_input = st.text_area(
-    "Activiteitenbrief / opdracht",
-    key="brief_input",
-    height=85,
-)
+with st.container(border=True):
+    st.markdown("#### Beschrijf je activiteit")
+    brief_input = st.text_area(
+        "Wat voor activiteit zoek je?",
+        key="brief_input",
+        height=110,
+        placeholder="Bijv. een actief bosspel van ongeveer 2 uur voor teams...",
+        help="Beschrijf kort het soort spel, de gewenste duur, groepsvorm of opdrachten.",
+    )
 
-theme_input = st.text_input(
-    "Gewenst thema (optioneel)",
-    key="theme_input",
-    placeholder="Bijv. Spionnenmissie, Piraten, Ruimtereis...",
-)
+    theme_input = st.text_input(
+        "Thema (optioneel)",
+        key="theme_input",
+        placeholder="Bijv. Spionnenmissie, Piraten of Ruimtereis",
+        help="De generator verwerkt dit thema in de creatieve aankleding van het spel.",
+    )
 
 def _render_activity(output: str) -> None:
     """Render de gegenereerde activiteit (agent-kleuren, downloads) uit de ruwe output."""
@@ -389,7 +449,10 @@ def _render_visual_section(output: str) -> None:
     """Seam-sectie voor een printbare thema-visual (badge / spelkaart)."""
     st.divider()
     st.markdown("### 🎨 Thema-visual (Badge / Spelkaart)")
-    st.caption("Genereer optioneel een printbare thema-illustratie via een image-model.")
+    st.caption(
+        "Genereer optioneel een printbare thema-illustratie via Cloudflare Workers AI "
+        "(Flux) wanneer ingesteld, of een andere beschikbare image-provider."
+    )
 
     title = _extract_title(output) or "Chiro spel"
     theme_value = st.session_state.get("theme_input", "").strip() or "jeugdbeweging"
@@ -451,7 +514,6 @@ def _render_step_plan_section(output: str) -> None:
         extract_step_cards,
         generate_step_scenes,
         prepare_numbered_step_images,
-        render_step_plan_svg,
         render_step_plan_pdf,
         render_step_plan_png,
     )
@@ -479,12 +541,10 @@ def _render_step_plan_section(output: str) -> None:
                     steps=[step.text for step in steps],
                 )
                 numbered_images = prepare_numbered_step_images(scenes)
-                st.session_state["step_plan_scenes"] = scenes
                 st.session_state["step_plan_numbered_images"] = numbered_images
                 st.session_state["step_plan_fallbacks"] = fallback_steps
                 st.session_state["step_plan_error"] = None
             except Exception as exc:
-                st.session_state["step_plan_scenes"] = None
                 st.session_state["step_plan_numbered_images"] = None
                 st.session_state["step_plan_fallbacks"] = []
                 st.session_state["step_plan_error"] = str(exc)
@@ -496,8 +556,7 @@ def _render_step_plan_section(output: str) -> None:
         )
 
     images = st.session_state.get("step_plan_numbered_images")
-    scenes = st.session_state.get("step_plan_scenes")
-    if images is None or scenes is None:
+    if images is None:
         return
 
     column_count = min(3, len(images))
@@ -521,20 +580,7 @@ def _render_step_plan_section(output: str) -> None:
             "speltekst afgeleid omdat het tekstmodel geen geldige scène beschreef."
         )
 
-    svg_col, png_col, pdf_col = st.columns(3)
-    try:
-        svg_bytes = render_step_plan_svg(scenes)
-        with svg_col:
-            st.download_button(
-                label="Download vectorstappenplan als SVG",
-                data=svg_bytes,
-                file_name="youthactivity_stappenplan.svg",
-                mime="image/svg+xml",
-                key="dl_step_plan_svg",
-            )
-    except Exception as exc:
-        with svg_col:
-            st.error(f"SVG-export van het stappenplan is mislukt: {exc}")
+    png_col, pdf_col = st.columns(2)
 
     try:
         png_bytes = render_step_plan_png(images)
@@ -565,7 +611,7 @@ def _render_step_plan_section(output: str) -> None:
             st.error(f"PDF-export van het stappenplan is mislukt: {exc}")
 
 
-if st.button("Genereer activiteit", type="primary"):
+if st.button("✨ Genereer activiteit", type="primary", use_container_width=True):
     if not brief_input.strip():
         st.warning("Vul eerst een activiteitenbrief in.")
     else:
@@ -598,7 +644,6 @@ if st.button("Genereer activiteit", type="primary"):
         st.session_state["visual_prompt"] = None
         st.session_state["visual_requested"] = False
         st.session_state["visual_error"] = None
-        st.session_state["step_plan_scenes"] = None
         st.session_state["step_plan_numbered_images"] = None
         st.session_state["step_plan_fallbacks"] = []
         st.session_state["step_plan_error"] = None

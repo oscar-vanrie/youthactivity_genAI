@@ -31,7 +31,7 @@ def _get_google_api_key() -> str | None:
 
 def is_cloudflare_flux_configured() -> bool:
     return bool(
-        os.getenv("CLOUDFLARE_ACCOUNT_ID") or os.getenv("CLOUDFLARE_API_TOKEN")
+        os.getenv("CLOUDFLARE_ACCOUNT_ID") and os.getenv("CLOUDFLARE_API_TOKEN")
     )
 
 
@@ -224,6 +224,8 @@ def _pollinations(prompt: str) -> bytes | None:
 def _try_generate_image(image_prompt: str) -> tuple[bytes | None, str | None]:
     """Try configured image providers and return any failure details."""
     providers: list[tuple[str, Callable[[str], bytes | None]]] = []
+    if is_cloudflare_flux_configured():
+        providers.append(("Cloudflare Workers AI Flux", generate_cloudflare_flux_image))
     if _get_google_api_key():
         providers.append(("Gemini Nano Banana 2.1", _google_image))
     if _get_hf_token():
